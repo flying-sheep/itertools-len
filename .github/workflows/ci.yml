@@ -24,7 +24,7 @@ jobs:
         with:
           filter: blob:none
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: false
       - id: get-envs
@@ -52,7 +52,7 @@ jobs:
           filter: blob:none
 
       - name: Install UV
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: true
 
