@@ -16,6 +16,7 @@ import builtins
 import itertools
 import math
 import sys
+from contextlib import suppress
 from enum import Enum
 from inspect import getdoc
 from math import ceil, factorial
@@ -261,9 +262,12 @@ class map(_IterTool):  # noqa: A001
             *iterables: Iterable[Any],
             strict: bool = False,
         ) -> None:
-            super().__init__(func, *iterables)
+            super().__init__(func, *iterables, strict=strict)
             self.strict = strict
             self.iterables = iterables
+            if strict:
+                with suppress(TypeError):
+                    len(self)  # validate lengths agree
 
         def __len__(self) -> int:
             """Return length if possible."""
@@ -340,14 +344,32 @@ class map(_IterTool):  # noqa: A001
         return min(len(iterable) for iterable in self.iterables)
 
     def _len_strict(self) -> int:
-        """Return length of an iterable that has a length."""
-        e: TypeError | None = None
-        for iterable in self.iterables:
+        """Return length of an iterable that has a length, or error if any disagree."""
+        e: TypeError
+        l: int | None = None
+        prior: list[int] = []  # numbers of sized args so far, all of length l
+        for i, iterable in enumerate(self.iterables, 1):
             try:
-                return len(iterable)
+                l2 = len(iterable)
             except TypeError as _e:
                 e = _e
-        raise e from None
+                continue
+            if l is None:
+                l = l2
+            elif l2 != l:
+                if len(prior) == 1:
+                    which = f"argument {prior[0]}"
+                elif prior[-1] - prior[0] + 1 == len(prior):  # contiguous, as builtins
+                    which = f"arguments {prior[0]}-{prior[-1]}"
+                else:
+                    which = f"arguments {', '.join(map(str, prior))}"
+                cmp = "longer" if l2 > l else "shorter"
+                msg = f"map() argument {i} is {cmp} than {which}"
+                raise ValueError(msg)
+            prior.append(i)
+        if l is None:
+            raise e  # none have a length
+        return l  # all match
 
 
 class zip_longest(_IterTool):
