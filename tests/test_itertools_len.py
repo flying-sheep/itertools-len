@@ -76,17 +76,22 @@ def test_repeat(times: int | None) -> None:
 
 
 @pytest.mark.parametrize(
-    ("func_name", "expected", "args"),
+    ("func_name", "expected", "args", "kwargs"),
     [
-        ("accumulate", 2, ([1, 2],)),
-        ("starmap", 3, (int, [["1"], ["2"], ["11", 2]])),
-        ("map", 3, (int, ["1", "2", "11"])),
-        ("zip_longest", 3, ([1, 2, 3], [3])),
+        ("accumulate", 2, ([1, 2],), {}),
+        ("starmap", 3, (int, [["1"], ["2"], ["11", 2]]), {}),
+        ("map", 3, (int, ["1", "2", "11"]), {}),
+        pytest.param(
+            "map", 2, (max, "ab", "cd"), dict(strict=True), marks=has_map_strict
+        ),
+        ("zip_longest", 3, ([1, 2, 3], [3]), {}),
     ],
 )
-def test_maps(func_name: str, expected: int, args: tuple[Any]) -> None:
+def test_maps(
+    func_name: str, expected: int, args: tuple[Any], kwargs: dict[str, Any]
+) -> None:
     func = getattr(itertools_len, func_name)
-    res = func(*args)
+    res = func(*args, **kwargs)
     assert len(res) == len(list(res)) == expected
 
 
