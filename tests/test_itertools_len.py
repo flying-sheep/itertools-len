@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import sys
 from importlib.util import find_spec
 from typing import TYPE_CHECKING, Any
 
@@ -29,6 +30,12 @@ has_pairwise = pytest.mark.skipif(
 has_batched = pytest.mark.skipif(
     not hasattr(itertools, "batched"),
     reason="`batched` not available",
+)
+
+
+has_map_strict = pytest.mark.skipif(
+    sys.version_info < (3, 14),
+    reason="`map(strict=...)` not available",
 )
 
 
@@ -81,6 +88,50 @@ def test_maps(func_name: str, expected: int, args: tuple[Any]) -> None:
     func = getattr(itertools_len, func_name)
     res = func(*args)
     assert len(res) == len(list(res)) == expected
+
+
+# TODO: zip (https://github.com/flying-sheep/itertools-len/issues/129)
+@pytest.mark.parametrize(
+    ("func_name", "more_args"), [pytest.param("map", [int], marks=has_map_strict)]
+)
+@pytest.mark.parametrize(
+    ("iterables", "msg"),
+    [
+        pytest.param(["a", "12"], "argument 2 is longer than argument 1", id="2"),
+        pytest.param(
+            ["ab", "1", "12"], "argument 2 is shorter than argument 1", id="3"
+        ),
+        pytest.param(
+            ["a", "b", "12"], "argument 3 is longer than arguments 1-2", id="range"
+        ),
+        pytest.param(
+            [iter("x"), "a", "12"], "argument 3 is longer than argument 2", id="gen1"
+        ),
+        pytest.param(
+            ["a", iter("x"), "b", "12"],
+            "argument 4 is longer than arguments 1, 3",
+            id="gen2",
+        ),
+    ],
+)
+def test_strict_error(
+    func_name: str, more_args: Iterable[object], iterables: list[object], msg: str
+) -> None:
+    func = getattr(itertools_len, func_name)
+    with pytest.raises(ValueError, match=rf"\(\) {msg}$"):
+        func(*more_args, *iterables, strict=True)
+
+
+# TODO: zip (https://github.com/flying-sheep/itertools-len/issues/129)
+@pytest.mark.parametrize(
+    ("func_name", "more_args"), [pytest.param("map", [str], marks=has_map_strict)]
+)
+def test_strict_unsized(func_name: str, more_args: Iterable[object]) -> None:
+    func = getattr(itertools_len, func_name)
+    res = func(*more_args, iter("ab"), strict=True)  # no error on construction
+    with pytest.raises(TypeError):
+        len(res)
+    assert list(res) == ["a", "b"]
 
 
 @pytest.mark.parametrize(
