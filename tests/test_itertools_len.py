@@ -49,7 +49,7 @@ def exports(mod: ModuleType) -> Generator[str]:
 
 
 def test_all_available() -> None:
-    assert set(exports(itertools)) | {"map"} == set(exports(itertools_len))
+    assert set(exports(itertools)) | {"map", "zip"} == set(exports(itertools_len))
 
 
 @pytest.mark.parametrize(
@@ -63,6 +63,18 @@ def test_all_available() -> None:
 def test_wrap_doc(func_name: str, suffix: str) -> None:
     func = getattr(itertools_len, func_name)
     assert f"{suffix}. Wraps" in func.__doc__
+
+
+@pytest.mark.parametrize(
+    ("func_name", "sep"),
+    [
+        ("map", " "),
+        ("zip", "\n\n"),
+    ],
+)
+def test_wrap_doc_builtins(func_name: str, sep: str) -> None:
+    func = getattr(itertools_len, func_name)
+    assert func.__doc__.endswith(f"{sep}Wraps :func:`python:{func_name}`.")
 
 
 @pytest.mark.parametrize("times", [0, 1, 20, None])
@@ -84,6 +96,11 @@ def test_repeat(times: int | None) -> None:
         pytest.param(
             "map", 2, (max, "ab", "cd"), dict(strict=True), marks=has_map_strict
         ),
+        ("zip", 0, (), {}),
+        ("zip", 0, (), dict(strict=True)),
+        ("zip", 3, ("abc",), {}),
+        ("zip", 2, ("abc", [1, 2]), {}),
+        ("zip", 2, ("ab", "cd"), dict(strict=True)),
         ("zip_longest", 3, ([1, 2, 3], [3]), {}),
     ],
 )
@@ -95,9 +112,12 @@ def test_maps(
     assert len(res) == len(list(res)) == expected
 
 
-# TODO: zip (https://github.com/flying-sheep/itertools-len/issues/129)
 @pytest.mark.parametrize(
-    ("func_name", "more_args"), [pytest.param("map", [int], marks=has_map_strict)]
+    ("func_name", "more_args"),
+    [
+        pytest.param("map", [int], marks=has_map_strict),
+        ("zip", []),
+    ],
 )
 @pytest.mark.parametrize(
     ("iterables", "msg"),
@@ -123,20 +143,49 @@ def test_strict_error(
     func_name: str, more_args: Iterable[object], iterables: list[object], msg: str
 ) -> None:
     func = getattr(itertools_len, func_name)
-    with pytest.raises(ValueError, match=rf"\(\) {msg}$"):
+    with pytest.raises(ValueError, match=rf"^{func_name}\(\) {msg}$"):
         func(*more_args, *iterables, strict=True)
 
 
-# TODO: zip (https://github.com/flying-sheep/itertools-len/issues/129)
 @pytest.mark.parametrize(
-    ("func_name", "more_args"), [pytest.param("map", [str], marks=has_map_strict)]
+    ("func_name", "more_args", "expected"),
+    [
+        pytest.param("map", [str], ["a", "b"], marks=has_map_strict),
+        ("zip", [], [("a",), ("b",)]),
+    ],
 )
-def test_strict_unsized(func_name: str, more_args: Iterable[object]) -> None:
+def test_strict_unsized(
+    func_name: str, more_args: Iterable[object], expected: list[Any]
+) -> None:
     func = getattr(itertools_len, func_name)
     res = func(*more_args, iter("ab"), strict=True)  # no error on construction
     with pytest.raises(TypeError):
         len(res)
-    assert list(res) == ["a", "b"]
+    assert list(res) == expected
+
+
+def test_zip_mixed_unsized() -> None:
+    strict_res = itertools_len.zip(iter("ab"), "cd", strict=True)
+    assert len(strict_res) == 2
+    assert list(strict_res) == [("a", "c"), ("b", "d")]
+
+    loose_res = itertools_len.zip(iter("ab"), "cd")
+    with pytest.raises(TypeError):
+        len(loose_res)
+    assert list(loose_res) == [("a", "c"), ("b", "d")]
+
+    mismatch_res = itertools_len.zip(iter("abc"), "de", strict=True)
+    assert len(mismatch_res) == 2
+    with pytest.raises(ValueError, match=r"^zip\(\) argument 2 is shorter"):
+        list(mismatch_res)
+
+
+def test_zip_iteration_parity() -> None:
+    args = ("abc", [1, 2], range(5))
+    res = itertools_len.zip(*args)
+    expected = list(zip(*args, strict=False))
+    assert len(res) == len(expected)
+    assert list(res) == expected
 
 
 @pytest.mark.parametrize(
