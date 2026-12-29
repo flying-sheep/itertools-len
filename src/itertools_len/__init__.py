@@ -2,12 +2,13 @@ r"""
 Building blocks for iterators, preserving their :func:`len`\ s.
 
 This module contains length-preserving wrappers for all :mod:`itertools`
-and the builtin :func:`python:map`. To use it as drop-in replacement, do:
+and the builtins :func:`python:map` and :func:`python:zip`.
+To use it as drop-in replacement, do:
 
 .. code:: python
 
    import itertools_len as itertools
-   from itertools_len import map
+   from itertools_len import map, zip
 """
 
 from __future__ import annotations
@@ -53,10 +54,11 @@ class _WrapDocMeta(type):
             line
             for line in getdoc(cls._wrapped).splitlines()
             if " --> " not in line and " -> " not in line
-        )
+        ).strip()
         typ = "meth" if "." in cls._wrapped.__qualname__ else "func"
-        prefix = "python:" if cls is map else "itertools."
-        return f"{patched.strip()} Wraps :{typ}:`{prefix}{cls._wrapped.__qualname__}`."
+        prefix = "python:" if cls in {map, zip} else "itertools."
+        sep = "\n\n" if patched.splitlines()[-1].startswith(" ") else " "
+        return f"{patched}{sep}Wraps :{typ}:`{prefix}{cls._wrapped.__qualname__}`."
 
 
 class _IterTool(metaclass=_WrapDocMeta):
@@ -117,7 +119,7 @@ groupby = itertools.groupby
 takewhile = itertools.takewhile
 
 
-__all__ += ["accumulate", "map", "starmap", "zip_longest"]
+__all__ += ["accumulate", "map", "starmap", "zip", "zip_longest"]
 __doc__ += """
 Mapping
 -------
@@ -127,6 +129,7 @@ For inputs with a length, the output length is the same:
 .. autofunction:: accumulate
 .. autofunction:: starmap
 .. autofunction:: map
+.. autofunction:: zip
 .. autofunction:: zip_longest
 """
 
@@ -179,7 +182,50 @@ class starmap(_IterToolMap):
         super().__init__(iterable, function, iterable)
 
 
-class map(_IterTool):  # noqa: A001
+def _format_prior(prior: list[int]) -> str:
+    """Format 1-based argument indices for strict mismatch errors."""
+    if len(prior) == 1:
+        return f"argument {prior[0]}"
+    if prior[-1] - prior[0] + 1 == len(prior):  # contiguous, as builtins
+        return f"arguments {prior[0]}-{prior[-1]}"
+    return f"arguments {', '.join(builtins.map(str, prior))}"
+
+
+class _IterToolStrict(_IterTool):
+    iterables: tuple[Iterable[Any], ...]
+
+    def _len_loose(self) -> int:
+        """Return length of the shortest iterable."""
+        return min((len(iterable) for iterable in self.iterables), default=0)
+
+    def _len_strict(self) -> int:
+        """Return length of an iterable that has a length, or error if any disagree."""
+        if not self.iterables:
+            return 0
+        e: TypeError
+        l: int | None = None
+        prior: list[int] = []  # numbers of sized args so far, all of length l
+        for i, iterable in enumerate(self.iterables, 1):
+            try:
+                l2 = len(iterable)
+            except TypeError as _e:
+                e = _e
+                continue
+            if l is None:
+                l = l2
+            elif l2 != l:
+                which = _format_prior(prior)
+                cmp = "longer" if l2 > l else "shorter"
+                name = self._wrapped.__qualname__
+                msg = f"{name}() argument {i} is {cmp} than {which}"
+                raise ValueError(msg)
+            prior.append(i)
+        if l is None:
+            raise e  # none have a length
+        return l  # all match
+
+
+class map(_IterToolStrict):  # noqa: A001
     _wrapped = builtins.map
 
     if sys.version_info >= (3, 14):
@@ -339,37 +385,81 @@ class map(_IterTool):  # noqa: A001
             """Return length of the shortest iterable."""
             return self._len_loose()
 
-    def _len_loose(self) -> int:
-        """Return length of the shortest iterable."""
-        return min(len(iterable) for iterable in self.iterables)
 
-    def _len_strict(self) -> int:
-        """Return length of an iterable that has a length, or error if any disagree."""
-        e: TypeError
-        l: int | None = None
-        prior: list[int] = []  # numbers of sized args so far, all of length l
-        for i, iterable in enumerate(self.iterables, 1):
-            try:
-                l2 = len(iterable)
-            except TypeError as _e:
-                e = _e
-                continue
-            if l is None:
-                l = l2
-            elif l2 != l:
-                if len(prior) == 1:
-                    which = f"argument {prior[0]}"
-                elif prior[-1] - prior[0] + 1 == len(prior):  # contiguous, as builtins
-                    which = f"arguments {prior[0]}-{prior[-1]}"
-                else:
-                    which = f"arguments {', '.join(map(str, prior))}"
-                cmp = "longer" if l2 > l else "shorter"
-                msg = f"map() argument {i} is {cmp} than {which}"
-                raise ValueError(msg)
-            prior.append(i)
-        if l is None:
-            raise e  # none have a length
-        return l  # all match
+class zip(_IterToolStrict):  # noqa: A001
+    _wrapped = builtins.zip
+
+    @overload
+    def __init__(self, *, strict: bool = False) -> None: ...
+    @overload
+    def __init__(self, iter1: Iterable[_T1], /, *, strict: bool = False) -> None: ...
+    @overload
+    def __init__(
+        self,
+        iter1: Iterable[_T1],
+        iter2: Iterable[_T2],
+        /,
+        *,
+        strict: bool = False,
+    ) -> None: ...
+    @overload
+    def __init__(
+        self,
+        iter1: Iterable[_T1],
+        iter2: Iterable[_T2],
+        iter3: Iterable[_T3],
+        /,
+        *,
+        strict: bool = False,
+    ) -> None: ...
+    @overload
+    def __init__(
+        self,
+        iter1: Iterable[_T1],
+        iter2: Iterable[_T2],
+        iter3: Iterable[_T3],
+        iter4: Iterable[_T4],
+        /,
+        *,
+        strict: bool = False,
+    ) -> None: ...
+    @overload
+    def __init__(
+        self,
+        iter1: Iterable[_T1],
+        iter2: Iterable[_T2],
+        iter3: Iterable[_T3],
+        iter4: Iterable[_T4],
+        iter5: Iterable[_T5],
+        /,
+        *,
+        strict: bool = False,
+    ) -> None: ...
+    @overload
+    def __init__(
+        self,
+        iter1: Iterable[Any],
+        iter2: Iterable[Any],
+        iter3: Iterable[Any],
+        iter4: Iterable[Any],
+        iter5: Iterable[Any],
+        iter6: Iterable[Any],
+        /,
+        *iterables: Iterable[Any],
+        strict: bool = False,
+    ) -> None: ...
+
+    def __init__(self, *iterables: Iterable[Any], strict: bool = False) -> None:
+        super().__init__(*iterables, strict=strict)
+        self.strict = strict
+        self.iterables = iterables
+        if strict:
+            with suppress(TypeError):
+                len(self)  # validate lengths agree
+
+    def __len__(self) -> int:
+        """Return length if possible."""
+        return self._len_strict() if self.strict else self._len_loose()
 
 
 class zip_longest(_IterTool):
